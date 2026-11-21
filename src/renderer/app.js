@@ -1170,4 +1170,6 @@ async function boot() {
   initLogs();
 }
 
-boot();
+// logs.js loads after this file; on a cold start the first IPC reply can land before it has run,
+// so wait until every script has executed before booting.
+document.addEventListener('DOMContentLoaded', boot);
