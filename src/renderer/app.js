@@ -33,7 +33,7 @@ const state = {
   dying: new Map(),
   tableHover: false,
   lastOrder: [],
-  proc: { q: '', scope: 'all', state: 'any', hideKernel: true, cpuMin: 0, sort: 'cpu', dir: -1 },
+  proc: { q: '', scope: 'all', state: 'any', hideKernel: true, cpuMin: 0, sort: 'cpu', dir: -1, view: loadView(), collapsed: new Set() },
   net: { q: '', state: 'listen', proto: 'any', hideLoop: false, sort: 'localPort', dir: 1 },
 };
 
@@ -131,6 +131,7 @@ function ingest(snap) {
   const now = Date.now();
   for (const [pid, until] of state.dying) if (!byPid.has(pid) || now > until) state.dying.delete(pid);
   state.byPid = byPid;
+  for (const pid of state.proc.collapsed) if (!byPid.has(pid)) state.proc.collapsed.delete(pid);
   state.kids = kids;
 
   if (state.selected && !byPid.has(state.selected)) closeDetail();
@@ -288,6 +289,10 @@ function matchesTerms(hay, terms) {
   return terms.every((t) => hay.includes(t));
 }
 
+function loadView() {
+  try { return localStorage.getItem('procView') === 'tree' ? 'tree' : 'flat'; } catch { return 'flat'; }
+}
+
 function filteredProcs() {
   const f = state.proc;
   const q = f.q.trim().toLowerCase();
@@ -309,20 +314,75 @@ function filteredProcs() {
     return true;
   });
 
+  let cmp;
   if (state.tableHover && state.lastOrder.length) {
     // Hold row order while the pointer is over the table so targets don't jump away from a right-click.
     const idx = new Map(state.lastOrder.map((pid, i) => [pid, i]));
-    list.sort((a, b) => (idx.get(a.pid) ?? 1e9) - (idx.get(b.pid) ?? 1e9));
+    cmp = (a, b) => (idx.get(a.pid) ?? 1e9) - (idx.get(b.pid) ?? 1e9) || a.pid - b.pid;
   } else {
     const k = f.sort, d = f.dir;
-    list.sort((a, b) => {
+    cmp = (a, b) => {
       const x = a[k], y = b[k];
       const r = typeof x === 'number' ? x - y : String(x).localeCompare(String(y));
       return r * d || a.pid - b.pid;
-    });
+    };
   }
+
+  state.treeMeta = null;
+  if (f.view === 'tree') return buildTree(list, cmp);
+  list.sort(cmp);
   state.lastOrder = list.map((p) => p.pid);
+  state.matchCount = list.length;
   return list;
+}
+
+// Parent/child view. Matches keep their ancestors (dimmed, as context) so every branch stays attached;
+// siblings sort by the current column, and collapsed branches hide their descendants.
+function buildTree(matches, cmp) {
+  const byPid = state.byPid;
+  const shown = new Map(matches.map((p) => [p.pid, false]));
+  for (const p of matches) {
+    let q = byPid.get(p.ppid);
+    while (q && !shown.has(q.pid)) { shown.set(q.pid, true); q = byPid.get(q.ppid); }
+  }
+  const kids = new Map();
+  const roots = [];
+  for (const pid of shown.keys()) {
+    const p = byPid.get(pid);
+    if (p.ppid !== p.pid && shown.has(p.ppid)) {
+      if (!kids.has(p.ppid)) kids.set(p.ppid, []);
+      kids.get(p.ppid).push(p);
+    } else roots.push(p);
+  }
+  const countDesc = (pid) => (kids.get(pid) || []).reduce((n, c) => n + 1 + countDesc(c.pid), 0);
+
+  const meta = new Map();
+  const out = [];
+  const walk = (p, depth) => {
+    const ch = (kids.get(p.pid) || []).sort(cmp);
+    const open = !!state.proc.q.trim() || !state.proc.collapsed.has(p.pid); // searching shows every match
+    meta.set(p.pid, { depth, kids: ch.length, open, ctx: shown.get(p.pid), desc: ch.length && !open ? countDesc(p.pid) : 0 });
+    out.push(p);
+    if (open) for (const c of ch) walk(c, depth + 1);
+  };
+  roots.sort(cmp).forEach((r) => walk(r, 0));
+
+  state.treeMeta = meta;
+  state.lastOrder = out.map((p) => p.pid);
+  state.matchCount = matches.length;
+  return out;
+}
+
+function toggleBranch(pid, open) {
+  const c = state.proc.collapsed;
+  if (open ?? c.has(pid)) c.delete(pid); else c.add(pid);
+  renderProcesses();
+}
+
+// In tree view, open every collapsed ancestor so `pid` gets a row.
+function expandTo(pid) {
+  let p = state.byPid.get(state.byPid.get(pid)?.ppid);
+  while (p) { state.proc.collapsed.delete(p.pid); p = p.ppid !== p.pid && state.byPid.get(p.ppid); }
 }
 
 function renderProcesses() {
@@ -333,10 +393,12 @@ function renderProcesses() {
 
   const rows = list.map((p) => {
     const ph = state.procHist.get(p.pid);
-    const cls = [p.pid === state.selected ? 'selected' : '', state.dying.has(p.pid) ? 'gone' : ''].join(' ');
+    const t = state.treeMeta?.get(p.pid);
+    const cls = [p.pid === state.selected ? 'selected' : '', state.dying.has(p.pid) ? 'gone' : '', t?.ctx ? 'ctx' : ''].join(' ');
     const hot = p.cpu >= 25 ? ' hot' : '';
-    return `<tr data-pid="${p.pid}" class="${cls}">
-      <td><div class="pname"><span class="avatar" style="${avatarStyle(p.name)}">${esc(p.name[0]?.toUpperCase() || '?')}</span><span>${esc(p.name)}${own.has(p.pid) ? '<span class="tag">THIS APP</span>' : ''}</span></div></td>
+    const twisty = t ? `<span class="twisty${t.kids ? (t.open ? ' open' : '') : ' leaf'}" data-twisty="${p.pid}" title="${t.open ? 'Collapse' : 'Expand'}">▶</span>` : '';
+    return `<tr data-pid="${p.pid}" class="${cls}"${t?.ctx ? ' title="Parent of a match (shown for context)"' : ''}>
+      <td><div class="pname"${t ? ` style="padding-left:${t.depth * 18}px"` : ''}>${twisty}<span class="avatar" style="${avatarStyle(p.name)}">${esc(p.name[0]?.toUpperCase() || '?')}</span><span>${esc(p.name)}${own.has(p.pid) ? '<span class="tag">THIS APP</span>' : ''}${t?.desc ? `<span class="kids">+${t.desc}</span>` : ''}</span></div></td>
       <td class="num mono">${p.pid}</td>
       <td class="mono ${p.user === me ? '' : 'dim'}">${esc(p.user)}</td>
       <td><span class="state ${esc(p.state)}">${esc(p.state)}</span></td>
@@ -347,13 +409,15 @@ function renderProcesses() {
       <td class="mono dim" title="${esc(p.command)}">${esc(p.command)}</td>
     </tr>`;
   });
+  $('#proc-table').classList.toggle('tree', !!state.treeMeta);
   $('#proc-table tbody').innerHTML = rows.join('');
   $('#proc-empty').hidden = list.length > 0;
 
   const total = state.snap.procs.length;
   const hidden = state.proc.hideKernel ? state.snap.procs.filter(isKernel).length : 0;
   $('#proc-count').textContent =
-    `Showing ${list.length} of ${total} processes` +
+    `Showing ${state.matchCount} of ${total} processes` +
+    (state.treeMeta && list.length > state.matchCount ? ` · ${list.length - state.matchCount} parents shown for context` : '') +
     (hidden ? ` · ${hidden} kernel threads hidden` : '') +
     (state.tableHover ? ' · order held while hovering' : '');
 
@@ -862,7 +926,7 @@ function procMenu(pid, x, y) {
       ? { label: 'Resume', icon: 'play', disabled: own, run: () => toggleStop(pid) }
       : { label: 'Suspend', icon: 'pause', disabled: own, run: () => toggleStop(pid) },
     '-',
-    { label: 'Details', icon: 'info', kbd: '↵', run: () => { switchTab('processes'); openDetail(pid); } },
+    { label: 'Details', icon: 'info', kbd: '↵', run: () => showProcess(pid) },
     { label: 'Show its ports', icon: 'plug', disabled: !hasSockets, run: () => showPortsFor(pid) },
     { label: `Filter to “${esc(p.name)}”`, icon: 'filter', run: () => filterProcsTo(p.name) },
     { label: 'Copy PID', icon: 'copy', run: () => copy(String(pid)) },
@@ -878,7 +942,7 @@ function connMenu(c, x, y) {
     { label: c.pid ? `Kill ${esc(name)}` : 'Owner hidden (another user)', icon: 'x', danger: true, disabled: !c.pid, run: () => endProc(c.pid) },
     { label: 'Force kill', icon: 'skull', danger: true, disabled: !c.pid, run: () => forceKill(c.pid) },
     '-',
-    { label: 'Show process', icon: 'info', disabled: !c.pid, run: () => { switchTab('processes'); filterProcsTo(''); openDetail(c.pid); } },
+    { label: 'Show process', icon: 'info', disabled: !c.pid, run: () => showProcess(c.pid) },
     { label: `Copy ${esc(local)}`, icon: 'copy', run: () => copy(local) },
     { label: remote ? `Copy ${esc(remote)}` : 'Copy remote address', icon: 'copy', disabled: !remote, run: () => copy(remote) },
     { label: 'Copy PID', icon: 'copy', disabled: !c.pid, run: () => copy(String(c.pid)) },
@@ -942,6 +1006,31 @@ function filterProcsTo(q) {
   switchTab('processes');
 }
 
+function resetProcFilters({ hideKernel = true } = {}) {
+  Object.assign(state.proc, { q: '', scope: 'all', state: 'any', hideKernel, cpuMin: 0 });
+  $('#proc-search').value = '';
+  $('#hide-kernel').checked = hideKernel;
+  $('#cpu-min').value = 0;
+  $('#cpu-min-v').textContent = '0%';
+  setChip('#proc-scope', 'scope', 'all');
+  setChip('#proc-state', 'state', 'any');
+}
+
+// Jump to the Processes tab with `pid` selected, visible and scrolled into view.
+function showProcess(pid) {
+  if (!pid) return;
+  if (state.proc.view === 'tree') expandTo(pid);
+  switchTab('processes');
+  if (!state.lastOrder.includes(pid)) {
+    // Hidden by the current search or filters: clear them so the row exists.
+    const p = state.byPid.get(pid);
+    resetProcFilters({ hideKernel: !(p && isKernel(p)) });
+    renderProcesses();
+  }
+  openDetail(pid);
+  requestAnimationFrame(() => $(`#proc-table tr[data-pid="${pid}"]`)?.scrollIntoView({ block: 'center' }));
+}
+
 function showPortsFor(pid) {
   state.net.q = String(pid);
   state.net.state = 'all';
@@ -971,6 +1060,15 @@ function wire() {
 
   // process filters
   $('#proc-search').addEventListener('input', (e) => { state.proc.q = e.target.value; renderProcesses(); });
+  setChip('#proc-view', 'view', state.proc.view);
+  $('#proc-view').addEventListener('click', (e) => {
+    const c = e.target.closest('.chip'); if (!c) return;
+    state.proc.view = c.dataset.view; setChip('#proc-view', 'view', c.dataset.view);
+    try { localStorage.setItem('procView', c.dataset.view); } catch {}
+    if (state.selected && state.proc.view === 'tree') expandTo(state.selected);
+    renderProcesses();
+    if (state.selected) $(`#proc-table tr[data-pid="${state.selected}"]`)?.scrollIntoView({ block: 'center' });
+  });
   $('#proc-scope').addEventListener('click', (e) => {
     const c = e.target.closest('.chip'); if (!c) return;
     state.proc.scope = c.dataset.scope; setChip('#proc-scope', 'scope', c.dataset.scope); renderProcesses();
@@ -985,16 +1083,7 @@ function wire() {
     $('#cpu-min-v').textContent = e.target.value + '%';
     renderProcesses();
   });
-  $('#proc-clear').addEventListener('click', () => {
-    Object.assign(state.proc, { q: '', scope: 'all', state: 'any', hideKernel: true, cpuMin: 0 });
-    $('#proc-search').value = '';
-    $('#hide-kernel').checked = true;
-    $('#cpu-min').value = 0;
-    $('#cpu-min-v').textContent = '0%';
-    setChip('#proc-scope', 'scope', 'all');
-    setChip('#proc-state', 'state', 'any');
-    renderProcesses();
-  });
+  $('#proc-clear').addEventListener('click', () => { resetProcFilters(); renderProcesses(); });
   $$('#proc-table th[data-sort]').forEach((th) => th.addEventListener('click', () => {
     const k = th.dataset.sort;
     const f = state.proc;
@@ -1015,6 +1104,8 @@ function wire() {
   // mousedown (not click) so a selection survives the row being re-rendered between press and release
   tbody.addEventListener('mousedown', (e) => {
     const tr = e.target.closest('tr'); if (!tr || e.button !== 0) return;
+    const tw = e.target.closest('[data-twisty]');
+    if (tw) { e.preventDefault(); return toggleBranch(+tw.dataset.twisty); }
     openDetail(+tr.dataset.pid);
   });
   tbody.addEventListener('contextmenu', (e) => {
@@ -1034,7 +1125,7 @@ function wire() {
       case 'kill': forceKill(pid); break;
       case 'stop': toggleStop(pid); break;
       case 'tree': killTree(pid); break;
-      case 'goto': openDetail(+b.dataset.pid); break;
+      case 'goto': showProcess(+b.dataset.pid); break;
     }
   });
 
@@ -1042,8 +1133,7 @@ function wire() {
   $('#top-cpu').addEventListener('mousedown', (e) => {
     const li = e.target.closest('li'); if (!li || e.button !== 0) return;
     const pid = +li.dataset.pid;
-    filterProcsTo('');
-    openDetail(pid);
+    showProcess(pid);
   });
   $('#top-cpu').addEventListener('contextmenu', (e) => {
     const li = e.target.closest('li'); if (!li) return;
@@ -1151,6 +1241,18 @@ function wire() {
       const next = order[Math.max(0, Math.min(order.length - 1, i < 0 ? 0 : i + (e.key === 'ArrowDown' ? 1 : -1)))];
       openDetail(next);
       $(`#proc-table tr[data-pid="${next}"]`)?.scrollIntoView({ block: 'nearest' });
+    } else if (state.tab === 'processes' && state.treeMeta && state.selected && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      const t = state.treeMeta.get(state.selected);
+      if (!t) return;
+      if (e.key === 'ArrowRight' && t.kids && !t.open) toggleBranch(state.selected, true);
+      else if (e.key === 'ArrowLeft' && t.kids && t.open) toggleBranch(state.selected, false);
+      else if (e.key === 'ArrowLeft' && t.depth > 0) {
+        // Already collapsed (or a leaf): jump to the parent, like a file tree.
+        const parent = state.byPid.get(state.selected)?.ppid;
+        openDetail(parent);
+        $(`#proc-table tr[data-pid="${parent}"]`)?.scrollIntoView({ block: 'nearest' });
+      }
     } else if (e.key === 'Delete' && state.selected) {
       e.preventDefault();
       if (e.shiftKey) forceKill(state.selected);

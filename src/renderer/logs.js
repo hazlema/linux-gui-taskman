@@ -1,4 +1,4 @@
-/* global Charts, api, state, $, $$, esc, hue, toast, copy, openMenu, endProc, forceKill, switchTab, filterProcsTo, openDetail, ICONS */
+/* global Charts, api, state, $, $$, esc, hue, toast, copy, openMenu, endProc, forceKill, switchTab, filterProcsTo, openDetail, showProcess, ICONS */
 // Logs tab: a virtualised, filterable view over the live journal stream plus full-journal search.
 
 const PRI_LABEL = ['EMERG', 'ALERT', 'CRIT', 'ERR', 'WARN', 'NOTICE', 'INFO', 'DEBUG'];
@@ -346,7 +346,7 @@ function logMenu(e, x, y) {
     { label: `Only “${esc(e.src)}”`, icon: 'filter', run: () => setLogSource(e.src) },
     { label: 'Show surrounding lines', icon: 'info', run: () => showNearby(e.id) },
     '-',
-    { label: p ? `Show process ${esc(p.name)} (${e.pid})` : 'Process not running', icon: 'info', disabled: !p, run: () => { filterProcsTo(''); openDetail(e.pid); } },
+    { label: p ? `Show process ${esc(p.name)} (${e.pid})` : 'Process not running', icon: 'info', disabled: !p, run: () => showProcess(e.pid) },
     { label: 'End process', icon: 'x', danger: true, disabled: !p, run: () => endProc(e.pid) },
     { label: 'Force kill', icon: 'skull', danger: true, disabled: !p, run: () => forceKill(e.pid) },
   ]);
@@ -403,7 +403,7 @@ function wireLogs() {
       case 'copy': copy(entry.msg); break;
       case 'nearby': showNearby(entry.id); break;
       case 'only': setLogSource(entry.src); break;
-      case 'proc': filterProcsTo(''); openDetail(entry.pid); break;
+      case 'proc': showProcess(entry.pid); break;
       case 'kill': endProc(entry.pid); break;
     }
   });

@@ -273,6 +273,7 @@ table.grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .dim { color: var(--dim); }
 
+#proc-table.tree th:nth-child(1) { width: 32%; }
 #proc-table th:nth-child(2) { width: 72px; }
 #proc-table th:nth-child(3) { width: 90px; }
 #proc-table th:nth-child(4) { width: 96px; }
@@ -286,6 +287,15 @@ table.grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
 
 .pname { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pname span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.twisty {
+  flex: none; width: 16px; height: 16px; margin-right: -4px; border-radius: 4px; display: grid; place-items: center;
+  color: var(--muted); cursor: pointer; font-size: 9px; transition: transform 0.15s, background 0.15s;
+}
+.twisty:hover { background: var(--line); color: var(--text); }
+.twisty.open { transform: rotate(90deg); }
+.twisty.leaf { visibility: hidden; }
+.kids { font: 600 9px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--line-soft); color: var(--muted); margin-left: 4px; }
+#proc-table tr.ctx td { opacity: 0.45; }
 .avatar {
   flex: none; width: 22px; height: 22px; border-radius: 7px;
   display: grid; place-items: center; font: 700 11px var(--mono); color: #0a0c16;
@@ -311,6 +321,8 @@ table.grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .trend svg { width: 70px; height: 20px; display: block; stroke-width: 1.5; }
 
 .empty { padding: 40px; text-align: center; color: var(--muted); }
+
+[hidden] { display: none !important; }
 
 /* ---------- detail drawer ---------- */
 .detail {
