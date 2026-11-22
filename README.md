@@ -6,7 +6,7 @@ A visual task manager for the Linux desktop: live system graphs, a searchable pr
 
 Built with Electron and [systeminformation](https://systeminformation.io).
 
-![Overview](docs/screenshots/overview.png)
+![Overview](docs/screenshots/title.png)
 
 ## Download
 
