@@ -2,7 +2,7 @@ package remote_tasks
 
 // Remote Tasks — Odin + raylib.
 // main.odin: window, frame loop, sampling schedule, sidebar, and the shared widgets every page uses.
-// Pages: processes.odin (+ details.odin), net.odin (Remotes), logs.odin (Logs).
+// Pages: overview.odin, processes.odin (+ details.odin), net.odin (Remotes), logs.odin (Logs).
 
 import "core:fmt"
 import os "core:os"
@@ -82,7 +82,7 @@ PAD    :: 24
 
 Hist :: struct { cpu, rss: [HIST]f32 }
 
-Tab :: enum { Processes, Remotes, Logs }
+Tab :: enum { Overview, Processes, Remotes, Logs }
 
 App :: struct {
 	tab:          Tab,
@@ -122,6 +122,7 @@ INTERVALS := [?]time.Duration{1000 * time.Millisecond, 1500 * time.Millisecond, 
 
 main :: proc() {
 	procfs_init()
+	overview_init()
 	procs_init()
 	N.sort = .Port
 	A.interval = 1500 * time.Millisecond
@@ -220,6 +221,7 @@ take_sample :: proc() {
 
 	// Socket scan reads every /proc/*/fd link (~10 ms); do it each tick only while it is on screen.
 	if A.tab == .Remotes || A.samples % 4 == 1 do net_sample()
+	overview_sample()
 }
 
 // ---------------------------------------------------------------- frame
@@ -237,6 +239,7 @@ draw_frame :: proc() {
 	draw_rail({0, 0, RAIL_W, H}, !modal)
 	area := rl.Rectangle{RAIL_W + PAD, 20, W - RAIL_W - PAD * 2, H - 20 - PAD}
 	switch A.tab {
+	case .Overview:  draw_overview(area, !modal)
 	case .Processes: draw_processes(area, !modal)
 	case .Remotes:   draw_remotes(area, !modal)
 	case .Logs:      draw_logs(area, !modal)
@@ -258,6 +261,7 @@ global_keys :: proc(modal: bool) {
 		else if focus_field != nil do field_blur()
 		else {
 			switch A.tab {
+			case .Overview:  overview_escape()
 			case .Processes: procs_escape()
 			case .Remotes:   net_escape()
 			case .Logs:      logs_escape()
@@ -270,14 +274,15 @@ global_keys :: proc(modal: bool) {
 	if hit_ctrl(.MINUS) || hit_ctrl(.KP_SUBTRACT) do zoom_step(-1)
 	if hit_ctrl(.ZERO) || hit_ctrl(.KP_0) do set_zoom(1)
 	if modal do return
-	for t, i in ([3]rl.KeyboardKey{.ONE, .TWO, .THREE}) {
+	for t, i in ([4]rl.KeyboardKey{.ONE, .TWO, .THREE, .FOUR}) {
 		if hit_ctrl(t) || (focus_field == nil && hit(t)) do go_tab(Tab(i))
 	}
 	if focus_field != nil do return
 	if hit(.SLASH) || hit_ctrl(.F) {
-		f := page_field()
-		field_focus(f)
-		if hit(.SLASH) do f.swallow = '/' // the '/' char may arrive later via the input method
+		if f := page_field(); f != nil {
+			field_focus(f)
+			if hit(.SLASH) do f.swallow = '/' // the '/' char may arrive later via the input method
+		}
 		key_latch[int(rl.KeyboardKey.SLASH)] = 0
 	}
 	if hit(.SPACE) do A.paused = !A.paused
@@ -291,6 +296,7 @@ go_tab :: proc(t: Tab) {
 
 page_field :: proc() -> ^Text_Field {
 	switch A.tab {
+	case .Overview:  return nil
 	case .Processes: return &P.search
 	case .Remotes:   return &N.search
 	case .Logs:      return &L.search
@@ -315,7 +321,7 @@ draw_rail :: proc(r: rl.Rectangle, live: bool) {
 
 	// tabs
 	y: f32 = 88
-	labels := [Tab]string{.Processes = "Processes", .Remotes = "Remotes", .Logs = "Logs"}
+	labels := [Tab]string{.Overview = "Overview", .Processes = "Processes", .Remotes = "Remotes", .Logs = "Logs"}
 	for t in Tab {
 		tr := rl.Rectangle{14, y, RAIL_W - 28, 40}
 		hot := live && rl.CheckCollisionPointRec(mouse, tr)
@@ -376,6 +382,7 @@ draw_rail :: proc(r: rl.Rectangle, live: bool) {
 
 tab_badge :: proc(t: Tab) -> (string, bool) {
 	switch t {
+	case .Overview:  return overview_badge()
 	case .Processes: return fmt.tprintf("%d", len(A.snap.procs)), false
 	case .Remotes:   return fmt.tprintf("%d", N.n_listen), false
 	case .Logs:      e := logs_recent_errors(); return fmt.tprintf("%d", e), e > 0
@@ -386,6 +393,8 @@ tab_badge :: proc(t: Tab) -> (string, bool) {
 // Minimal line icons, drawn so there's no icon font to ship.
 tab_icon :: proc(t: Tab, x, y: f32, c: rl.Color) {
 	switch t {
+	case .Overview:
+		for i in 0 ..< 4 do rl.DrawRectangleRounded({x + f32(i % 2) * 9, y + f32(i / 2) * 9 - 1, 7, 7}, 0.3, 4, c)
 	case .Processes:
 		for i in 0 ..< 3 {
 			yy := y + f32(i) * 6

@@ -13,6 +13,23 @@ comes straight from `/proc`.
 
 ## Pages
 
+**Overview** — a grid of monitor cards with bar charts (2 or 3 columns by width, masonry layout):
+- CPU: per-thread usage bars, total history, load average, clock speed
+- System: host, OS, kernel, session, CPU, cores/threads, memory, GPUs, board, firmware, boot time,
+  uptime (click a row to copy it)
+- Memory: used / cache / free bar, swap, history
+- GPUs: busy %, VRAM, temperature, power, fan, history. AMD via sysfs; NVIDIA via NVML, which is
+  loaded at runtime from the driver's `libnvidia-ml.so.1` when present (no build or link dependency)
+- Temperatures: every hwmon sensor grouped as CPU / GPU / NVMe / RAM / network, coloured against the
+  sensor's own high/critical limits (marked on the bar); fans when the board exposes them
+- Drives: local filesystems from `/proc/self/mounts` with free space (network mounts are skipped so a
+  dead server can't stall the UI)
+- Disk activity and Network: mirrored read/write and down/up history from `/proc/diskstats` and
+  `/proc/net/dev` (physical NICs only, so bridges and tunnels aren't double-counted)
+
+Hover any bar for its value. To add a monitor, write a sample proc, a draw proc and a height proc in
+`overview.odin` and append them to `MONITORS`.
+
 **Processes**
 - Process table: sort by any column, search (name/PID/user/command), hide kernel threads,
   scrolling + draggable scrollbar, selection, ↑ ↓ PgUp PgDn Home End, row order held while hovering
@@ -41,8 +58,8 @@ run as root, same as `ss`/`lsof`).
 - Details drawer and right-click menu: copy message/line, only this source, surrounding lines,
   show/kill the logging process
 
-**Everywhere**: sidebar with CPU/memory gauges and badges (process count, listening ports, errors in
-the last 5 min); Ctrl+1/2/3 switch pages; `/` or Ctrl+F search; Space pause; Esc backs out. Ctrl +/−/0 (or the sidebar "Text size" control) zooms the whole UI from 90% to 150%; fonts are re-rasterised at each size so text stays sharp, and the choice is saved to `~/.config/remote-tasks/odin.conf`.
+**Everywhere**: sidebar with CPU/memory gauges and badges (CPU temperature, process count, listening
+ports, errors in the last 5 min); Ctrl+1/2/3/4 switch pages; `/` or Ctrl+F search; Space pause; Esc backs out. Ctrl +/−/0 (or the sidebar "Text size" control) zooms the whole UI from 90% to 150%; fonts are re-rasterised at each size so text stays sharp, and the choice is saved to `~/.config/remote-tasks/odin.conf`.
 
 ## Cost
 Idle CPU on this machine: Processes ~1%, Logs ~1% (while streaming the journal), Remotes ~4% (the
