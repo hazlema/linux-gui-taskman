@@ -2,6 +2,13 @@
 
 Remote Tasks in Odin + raylib: Processes, Remotes and Logs, as a single ~1.6 MB static binary.
 
+![Overview](docs/title.png)
+![Remote](docs/remote.png)
+![Processes](docs/processes.png)
+![Logs](docs/logs.png)
+
+
+
 This branch holds only the Odin port. The original Electron app is on the [`main`](https://github.com/hazlema/linux-gui-taskman/tree/main) branch.
 
 ```sh
