@@ -65,7 +65,7 @@ run as root, same as `ss`/`lsof`).
 - Details drawer and right-click menu: copy message/line, only this source, surrounding lines,
   show/kill the logging process
 
-**Everywhere**: sidebar with CPU/memory gauges and badges (CPU temperature, process count, listening
+**Everywhere**: sidebar with "Currently" CPU/memory gauges (threads busy, GB used), badges (CPU temperature, process count, listening
 ports, errors in the last 5 min); Ctrl+1/2/3/4 switch pages; `/` or Ctrl+F search; Space pause; Esc backs out. Ctrl +/−/0 (or the sidebar "Text size" control) zooms the whole UI from 90% to 150%; fonts are re-rasterised at each size so text stays sharp, and the choice is saved to `~/.config/remote-tasks/odin.conf`.
 
 ## Cost

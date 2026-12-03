@@ -349,35 +349,93 @@ draw_rail :: proc(r: rl.Rectangle, live: bool) {
 		y += 46
 	}
 
-	// gauges
+	// current load
 	gy := y + 14
 	rl.DrawLineV({20, gy}, {RAIL_W - 20, gy}, LINE_SOFT)
-	gauge({RAIL_W * 0.3, gy + 52}, A.snap.cpu_total / 100, fmt.tprintf("%.0f", A.snap.cpu_total), "CPU", CPU)
-	gauge({RAIL_W * 0.7, gy + 52}, f32(A.snap.mem_used) / f32(max(A.snap.mem_total, 1)),
-		fmt.tprintf("%.0f", 100 * f64(A.snap.mem_used) / f64(max(A.snap.mem_total, 1))), "MEM", MEM)
-	rl.DrawLineV({20, gy + 110}, {RAIL_W - 20, gy + 110}, LINE_SOFT)
+	section_title("Currently", 20, gy + 12)
+	threads := max(O.threads, 1)
+	busy := A.snap.cpu_total / 100 * f32(threads)
+	gauge({RAIL_W * 0.28, gy + 70}, A.snap.cpu_total / 100, fmt.tprintf("%.0f%%", A.snap.cpu_total), "CPU",
+		fmt.tprintf("%.1f/%d", busy, threads) if busy < 9.95 else fmt.tprintf("%.0f/%d", busy, threads), "threads busy", CPU)
+	gb :: proc(b: u64) -> f64 { return f64(b) / (1 << 30) }
+	gauge({RAIL_W * 0.72, gy + 70}, f32(A.snap.mem_used) / f32(max(A.snap.mem_total, 1)),
+		fmt.tprintf("%.0f%%", 100 * f64(A.snap.mem_used) / f64(max(A.snap.mem_total, 1))), "MEMORY",
+		fmt.tprintf("%.1f/%.1f", gb(A.snap.mem_used), gb(A.snap.mem_total)), "GB used", MEM)
 
-	// bottom: pause, refresh rate, uptime
-	by := r.height - 148
-	if button({20, by, RAIL_W - 40, 34}, "Resume  (Space)" if A.paused else "Pause  (Space)", false) do A.paused = !A.paused
-	text_mid(F.sans, "Refresh", 20, by + 46, 26, MUTED)
-	rate := fmt.tprintf("%.1fs", time.duration_seconds(A.interval))
-	rr := rl.Rectangle{RAIL_W - 20 - 70, by + 46, 70, 26}
-	if button(rr, rate, false) {
-		for d, i in INTERVALS do if d == A.interval { A.interval = INTERVALS[(i + 1) % len(INTERVALS)]; break }
+	// footer: refresh rate, text size, pause, status
+	by := r.height - 156
+	rl.DrawLineV({20, by}, {RAIL_W - 20, by}, LINE_SOFT)
+	ry := by + 14
+	text_mid(F.sans, "Refresh", 20, ry, 26, MUTED)
+	switch stepper({RAIL_W - 20 - 108, ry, 108, 26}, fmt.tprintf("%.1fs", time.duration_seconds(A.interval))) {
+	case -1, 1:
+		d := stepper_dir
+		for v, i in INTERVALS do if v == A.interval { A.interval = INTERVALS[clamp(i + d, 0, len(INTERVALS) - 1)]; break }
 	}
-	zy := by + 80
+	zy := ry + 34
 	text_mid(F.sans, "Text size", 20, zy, 26, MUTED)
-	if button({RAIL_W - 20 - 26, zy, 26, 26}, "+", false) do zoom_step(+1)
-	pct := fmt.tprintf("%.0f%%", ZOOM * 100)
-	pr := rl.Rectangle{RAIL_W - 20 - 26 - 4 - 48, zy, 48, 26}
-	if ui_live && rl.CheckCollisionPointRec(rl.GetMousePosition(), pr) {
-		rl.SetMouseCursor(.POINTING_HAND)
-		if clicked(.LEFT) do set_zoom(1) // click the percentage to reset
+	switch stepper({RAIL_W - 20 - 108, zy, 108, 26}, fmt.tprintf("%.0f%%", ZOOM * 100)) {
+	case -1, 1: zoom_step(stepper_dir)
+	case 2:     set_zoom(1) // click the value to reset
 	}
-	text_mid(F.mono, pct, pr.x + (pr.width - measure(F.mono, pct)) / 2, zy, 26, TEXT)
-	if button({pr.x - 4 - 26, zy, 26, 26}, "−", false) do zoom_step(-1)
-	text(F.mono_s, fmt.tprintf("up %s · frame %.1f ms", fmt_uptime(), A.frame_ms), 20, by + 122, DIM)
+	py := zy + 42
+	pause_button({20, py, RAIL_W - 40, 34})
+	sy := py + 48
+	text_mid(F.mono_s, fmt.tprintf("up %s", fmt_uptime()), 20, sy, 16, DIM)
+	text_right(F.mono_s, fmt.tprintf("%.1f ms/frame", A.frame_ms), RAIL_W - 20, sy, 16, DIM)
+}
+
+// Compact [− value +] control. Returns -1 / +1 for the buttons (also left in `stepper_dir`),
+// 2 when the value itself is clicked, 0 otherwise.
+stepper_dir: int
+stepper :: proc(r: rl.Rectangle, value: string) -> int {
+	rl.DrawRectangleRounded(r, 0.35, 6, PANEL)
+	rl.DrawRectangleRoundedLinesEx(r, 0.35, 6, 1, LINE)
+	seg := r.height + 2
+	parts := [3]rl.Rectangle{{r.x, r.y, seg, r.height}, {r.x + seg, r.y, r.width - seg * 2, r.height}, {r.x + r.width - seg, r.y, seg, r.height}}
+	rl.DrawLineV({parts[1].x, r.y + 5}, {parts[1].x, r.y + r.height - 5}, LINE_SOFT)
+	rl.DrawLineV({parts[2].x, r.y + 5}, {parts[2].x, r.y + r.height - 5}, LINE_SOFT)
+	mouse := rl.GetMousePosition()
+	result := 0
+	codes := [3]int{-1, 2, 1}
+	for p, i in parts {
+		hot := ui_live && rl.CheckCollisionPointRec(mouse, p)
+		if hot {
+			rl.SetMouseCursor(.POINTING_HAND)
+			if i != 1 do rl.DrawRectangleRounded({p.x + 2, p.y + 2, p.width - 4, p.height - 4}, 0.3, 4, PANEL2)
+			if clicked(.LEFT) do result = codes[i]
+		}
+		cx, cy := p.x + p.width / 2, p.y + p.height / 2
+		col := TEXT if hot else MUTED
+		switch i {
+		case 0: rl.DrawRectangleRec({cx - 5, cy - 0.75, 10, 1.5}, col)
+		case 2: rl.DrawRectangleRec({cx - 5, cy - 0.75, 10, 1.5}, col); rl.DrawRectangleRec({cx - 0.75, cy - 5, 1.5, 10}, col)
+		case 1: text_mid(F.mono, value, cx - measure(F.mono, value) / 2, p.y, p.height, TEXT)
+		}
+	}
+	if result == -1 || result == 1 do stepper_dir = result
+	return result
+}
+
+pause_button :: proc(r: rl.Rectangle) {
+	hot := ui_live && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	accent := AMBER if A.paused else CPU
+	bg := rl.Fade(AMBER, 0.16 if hot else 0.1) if A.paused else (PANEL2 if hot else PANEL)
+	rl.DrawRectangleRounded(r, 8 / r.height, 6, bg)
+	rl.DrawRectangleRoundedLinesEx(r, 8 / r.height, 6, 1, rl.Fade(AMBER, 0.6) if A.paused else LINE)
+	ix, cy := r.x + 16, r.y + r.height / 2
+	if A.paused {
+		rl.DrawTriangle({ix, cy - 6}, {ix, cy + 6}, {ix + 10, cy}, accent)
+	} else {
+		rl.DrawRectangleRounded({ix, cy - 6, 3.5, 12}, 0.5, 4, accent)
+		rl.DrawRectangleRounded({ix + 6.5, cy - 6, 3.5, 12}, 0.5, 4, accent)
+	}
+	text_mid(F.sans, "Resume updates" if A.paused else "Pause updates", ix + 22, r.y, r.height, TEXT)
+	text_right(F.mono_s, "Space", r.x + r.width - 12, r.y, r.height, DIM)
+	if hot {
+		rl.SetMouseCursor(.POINTING_HAND)
+		if clicked(.LEFT) do A.paused = !A.paused
+	}
 }
 
 tab_badge :: proc(t: Tab) -> (string, bool) {
@@ -411,11 +469,14 @@ tab_icon :: proc(t: Tab, x, y: f32, c: rl.Color) {
 	}
 }
 
-gauge :: proc(c: rl.Vector2, frac: f32, value, label: string, col: rl.Color) {
-	rl.DrawRing(c, 24, 28, 0, 360, 48, LINE_SOFT)
-	rl.DrawRing(c, 24, 28, -90, -90 + 360 * clamp(frac, 0, 1), 48, col)
+// Ring gauge with the percentage inside, then a label, an "x/y" amount and its unit underneath.
+gauge :: proc(c: rl.Vector2, frac: f32, value, label, amount, unit: string, col: rl.Color) {
+	rl.DrawRing(c, 25, 29, 0, 360, 48, LINE_SOFT)
+	rl.DrawRing(c, 25, 29, -90, -90 + 360 * clamp(frac, 0, 1), 48, col)
 	text(F.semi_l, value, c.x - measure(F.semi_l, value) / 2, c.y - 9, TEXT)
-	text(F.mono_s, label, c.x - measure(F.mono_s, label) / 2, c.y + 34, MUTED)
+	text(F.mono_s, label, c.x - measure(F.mono_s, label) / 2, c.y + 36, col)
+	text(F.mono, amount, c.x - measure(F.mono, amount) / 2, c.y + 52, TEXT)
+	text(F.mono_s, unit, c.x - measure(F.mono_s, unit) / 2, c.y + 68, DIM)
 }
 
 // ---------------------------------------------------------------- fonts & text
